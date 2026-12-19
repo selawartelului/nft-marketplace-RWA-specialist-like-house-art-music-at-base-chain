@@ -1,0 +1,124 @@
+
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import "@openzeppelin/contracts/token/ERC721/extensions/ERC721URIStorage.sol";
+import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+contract RealAssetMarket is ERC721URIStorage, Ownable, ReentrancyGuard {
+
+    uint256 public nextTokenId;
+    uint256 public marketplaceFee = 250; // 2.5%
+
+    enum AssetType {
+        House,
+        Art,
+        Music
+    }
+
+    struct Asset {
+        AssetType assetType;
+        uint256 price;
+        bool verified;
+        bool listed;
+    }
+
+    mapping(uint256 => Asset) public assets;
+
+    event AssetMinted(uint256 indexed tokenId, AssetType assetType);
+    event AssetListed(uint256 indexed tokenId, uint256 price);
+    event AssetSold(uint256 indexed tokenId, address buyer, uint256 price);
+
+    constructor()
+        ERC721("RealAsset Market", "RAM")
+        Ownable(msg.sender)
+    {}
+
+    // Mint RWA NFT
+    function mintAsset(
+        address to,
+        AssetType assetType,
+        string memory metadataURI
+    ) external onlyOwner returns (uint256) {
+
+        uint256 tokenId = nextTokenId++;
+
+        _safeMint(to, tokenId);
+        _setTokenURI(tokenId, metadataURI);
+
+        assets[tokenId] = Asset({
+            assetType: assetType,
+            price: 0,
+            verified: true,
+            listed: false
+        });
+
+        emit AssetMinted(tokenId, assetType);
+
+        return tokenId;
+    }
+
+    // List NFT for sale
+    function listAsset(
+        uint256 tokenId,
+        uint256 price
+    ) external {
+
+        require(ownerOf(tokenId) == msg.sender, "Not owner");
+        require(assets[tokenId].verified, "Not verified");
+        require(price > 0, "Invalid price");
+
+        assets[tokenId].price = price;
+        assets[tokenId].listed = true;
+
+        emit AssetListed(tokenId, price);
+    }
+
+    // Buy NFT using ETH
+    function buyAsset(
+        uint256 tokenId
+    ) external payable nonReentrant {
+
+        Asset storage asset = assets[tokenId];
+
+        require(asset.listed, "Not listed");
+        require(msg.value == asset.price, "Wrong ETH amount");
+
+        address seller = ownerOf(tokenId);
+
+        uint256 fee = (msg.value * marketplaceFee) / 10000;
+        uint256 sellerPayment = msg.value - fee;
+
+        asset.listed = false;
+
+        _transfer(seller, msg.sender, tokenId);
+
+        (bool sellerPaid,) = payable(seller).call{
+            value: sellerPayment
+        }("");
+
+        require(sellerPaid, "Payment failed");
+
+        (bool feePaid,) = payable(owner()).call{
+            value: fee
+        }("");
+
+        require(feePaid, "Fee transfer failed");
+
+        emit AssetSold(tokenId, msg.sender, msg.value);
+    }
+
+    // Cancel listing
+    function cancelListing(uint256 tokenId) external {
+        require(ownerOf(tokenId) == msg.sender, "Not owner");
+
+        assets[tokenId].listed = false;
+    }
+
+    // Change marketplace fee
+    function setMarketplaceFee(uint256 fee) external onlyOwner {
+        require(fee <= 1000, "Fee too high");
+        marketplaceFee = fee;
+    }
+}
